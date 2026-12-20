@@ -11,8 +11,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;600;700&family=Inter:wght@400;600;700&display=swap">
 <style>
 /* /falar — jogo de pronuncia. Escolhe a lingua, sorteia uma palavra, a pessoa fala e o jogo diz se entendeu.
-   Sem servidor e sem build: a voz-modelo vem do speechSynthesis e o juiz e o SpeechRecognition do navegador,
-   configurado na lingua-alvo (um reconhecedor treinado com nativos: se ele entende, a pronuncia esta compreensivel).
+   Sem servidor e sem build. A pronuncia-modelo e audio gravado (falar/audio/<lingua>/<conceito>.mp3) e o juiz e o
+   SpeechRecognition do navegador, configurado na lingua-alvo (um reconhecedor treinado com nativos: se ele
+   entende, a pronuncia esta compreensivel).
    Limite conhecido: ele nao da nota de sotaque som por som; as estrelas vem da confianca do reconhecedor.
    O progresso fica so no aparelho (localStorage). */
 :root{--tinta:#0D0D0F;--papel:#FFFFFF;--fundo:#F1F1F3;--azul:#0038E0;--amarelo:#F8E800;--vermelho:#F80000;
@@ -69,6 +70,7 @@ h1{font:700 24px/1.2 'Poppins',sans-serif;margin-bottom:4px;text-wrap:balance}
 .b2{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--linha);background:var(--papel);border-radius:99px;padding:9px 16px;font-weight:700;font-size:14.5px}
 .b2:hover{border-color:var(--tinta)}
 .b2 svg{width:18px;height:18px;flex:none}
+.b2.tocando{background:var(--azul);border-color:var(--azul);color:#fff}
 .sem-voz{font-size:13px;color:var(--cinza);margin-top:10px}
 
 .falar{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:22px}
@@ -107,6 +109,7 @@ h1{font:700 24px/1.2 'Poppins',sans-serif;margin-bottom:4px;text-wrap:balance}
 kbd{font:600 11.5px 'Inter',sans-serif;border:1px solid var(--linha);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--papel)}
 
 details{margin-top:22px;color:var(--cinza);font-size:14px}
+.diag pre{font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--papel);border:1px solid var(--linha);border-radius:10px;padding:10px;margin:8px 0;color:var(--tinta);max-height:280px;overflow:auto}
 summary{font-weight:700;cursor:pointer;padding:4px 0}
 details p{margin-top:6px}
 
@@ -134,6 +137,7 @@ details p{margin-top:6px}
     <h1>Em que língua vamos falar?</h1>
     <p class="lead">Eu sorteio uma palavra, você ouve e fala. Eu digo se entendi.</p>
     <div class="aviso" id="sem-sr" hidden><b>Este navegador não reconhece fala.</b> Dá para ouvir as palavras, mas para o jogo dizer se você acertou, abra no Chrome (computador ou Android), no Edge ou no Safari do iPhone.</div>
+    <div class="aviso" id="embutido" hidden><b>Parece que o jogo abriu dentro de outro aplicativo.</b> Assim o microfone costuma não funcionar. Abra o link direto no Chrome ou no Safari.</div>
     <div class="linguas" id="linguas"></div>
     <details>
       <summary>Como o jogo sabe se eu falei certo?</summary>
@@ -172,6 +176,12 @@ details p{margin-top:6px}
     <button class="pular" id="b-pular" type="button">Pular esta palavra</button>
     <p class="progresso" id="progresso"></p>
     <p class="atalhos"><kbd>Espaço</kbd> falar · <kbd>O</kbd> ouvir · <kbd>Enter</kbd> próxima</p>
+    <details class="diag">
+      <summary>Não funcionou? Abrir diagnóstico</summary>
+      <p>Toque em Ouvir, depois no microfone, e fale. O texto abaixo mostra o que o navegador fez: copie e mande para quem cuida do jogo.</p>
+      <pre id="diag-txt"></pre>
+      <button class="b2" id="b-copiar" type="button">Copiar diagnóstico</button>
+    </details>
   </section>
 </main>
 
@@ -365,41 +375,52 @@ function diferencas(a,b){
   return [a.map((ch,i)=>({ch,dif:ma[i]&&!semSom(ch)})), b.map((ch,j)=>({ch,dif:mb[j]&&!semSom(ch)}))];
 }
 
-/* ---------- voz-modelo (speechSynthesis) ---------- */
-const temTTS = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
-let vozes=[];
-function carregarVozes(){ if(temTTS){ vozes=speechSynthesis.getVoices()||[]; avisoVoz(); } }
-function vozPara(sr){
-  const alvo=sr.toLowerCase(), pre=alvo.slice(0,2);
-  let melhor=null, nota=-99;
-  for(const v of vozes){
-    const l=(v.lang||'').replace('_','-').toLowerCase();
-    if(!l.startsWith(pre)) continue;
-    let n=0;
-    if(l===alvo) n+=4;
-    if(/natural|neural|premium|enhanced|siri/i.test(v.name)) n+=3;
-    if(/google|microsoft|samantha|kyoko|o-ren|tingting|yuna|am[eé]lie|thomas|anna|alice|m[oó]nica/i.test(v.name)) n+=2;
-    if(v.default) n+=1;
-    if(/compact|eloquence|albert|bahh|bells|boing|bubbles|cellos|wobble|jester|organ|superstar|trinoids|whisper|zarvox|good news|bad news|junior|ralph|fred|kathy/i.test(v.name+' '+(v.voiceURI||''))) n-=6;
-    if(n>nota){ nota=n; melhor=v; }
-  }
-  return melhor;
-}
+/* ---------- pronuncia-modelo ----------
+   Audio gravado, que toca igual em qualquer aparelho. A voz do navegador (speechSynthesis) fica so de reserva,
+   para o caso de o arquivo nao carregar: ela depende de o aparelho ter voz instalada na lingua e falha calada
+   em varios navegadores (foi o que aconteceu na primeira versao). */
+const BASE=location.pathname.replace(/[^/]*\.html$/,'').replace(/\/?$/,'/')+'audio/';
+const som=new Audio(); som.preload='auto';
+const temTTS='speechSynthesis' in window&&'SpeechSynthesisUtterance' in window;
+let fala=null;   // referencia viva: sem ela o Chrome pode descartar a fala antes de tocar
 function dizer(texto,sr,ritmo){
-  if(!temTTS) return;
-  speechSynthesis.cancel();
-  const u=new SpeechSynthesisUtterance(texto);
-  u.lang=sr; u.rate=ritmo;
-  const v=vozPara(sr); if(v) u.voice=v;
-  speechSynthesis.speak(u);
+  if(!temTTS) return false;
+  const ocupado=speechSynthesis.speaking||speechSynthesis.pending;
+  if(ocupado) speechSynthesis.cancel();
+  fala=new SpeechSynthesisUtterance(texto); fala.lang=sr; fala.rate=ritmo;
+  const v=(speechSynthesis.getVoices()||[]).find(x=>(x.lang||'').replace('_','-').toLowerCase()===sr.toLowerCase());
+  if(v) fala.voice=v;
+  // cancel() seguido de speak() na mesma hora some com a fala no Safari: so espera se havia o que cancelar
+  const vai=()=>{ try{ speechSynthesis.resume(); speechSynthesis.speak(fala); }catch(e){} };
+  if(ocupado) setTimeout(vai,120); else vai();
+  return true;
 }
-function avisoVoz(){
-  const el=$('sem-voz'); if(!el||!lg) return;
-  const L=LINGUAS[lg];
-  let txt='';
-  if(!temTTS) txt='Este navegador não tem voz para tocar a palavra.';
-  else if(vozes.length && !vozPara(L.sr)) txt='Este aparelho não tem voz em '+L.pt.toLowerCase()+' instalada; o botão Ouvir pode ficar mudo.';
-  el.textContent=txt; el.hidden=!txt;
+function tocando(btn){ for(const id of ['b-ouvir','b-devagar']) $(id).classList.toggle('tocando',$(id)===btn); }
+function avisoSom(txt){ const e=$('sem-voz'); e.textContent=txt||''; e.hidden=!txt; }
+function pararSom(){ som.onplaying=som.onended=som.onpause=som.onerror=null; som.pause(); if(temTTS&&(speechSynthesis.speaking||speechSynthesis.pending)) speechSynthesis.cancel(); tocando(null); }
+function ouvirModelo(ritmo,btn){
+  if(!atual) return;
+  parar(); pararSom(); avisoSom('');
+  const p=atual, L=LINGUAS[lg], lento=ritmo<.8;
+  let caiu=false;
+  const reserva=motivo=>{
+    if(caiu||p!==atual) return; caiu=true;
+    diag('áudio: '+motivo+' → tentando a voz do navegador');
+    tocando(null);
+    if(!dizer(p.k||p.w,L.sr,lento?.55:.9)) avisoSom('Não consegui tocar o áudio desta palavra.');
+  };
+  som.onplaying=()=>{ diag('áudio: tocando '+lg+'/'+p.c+(lento?' (devagar)':'')); tocando(btn||$('b-ouvir')); };
+  som.onended=som.onpause=()=>tocando(null);
+  som.onerror=()=>reserva('o arquivo não carregou');
+  som.src=BASE+lg+'/'+p.c+'.mp3';
+  som.defaultPlaybackRate=som.playbackRate=lento?.6:1;
+  const t=som.play();
+  if(t&&t.catch) t.catch(e=>{
+    const n=e&&e.name||'erro';
+    if(n==='AbortError'||p!==atual) return;                    // trocou de palavra no meio
+    if(n==='NotAllowedError'){ diag('áudio: o navegador bloqueou o toque automático (toque em Ouvir)'); tocando(null); return; }
+    reserva(n);
+  });
 }
 
 /* ---------- progresso salvo no aparelho ---------- */
@@ -438,11 +459,11 @@ function desenharLinguas(){
 function comecar(id){
   lg=id; baralho=[]; fila=[]; voltou.clear(); rodada=0; atual=null; sessao.ok=0; sessao.seq=0;
   $('tela-linguas').hidden=true; $('tela-jogo').hidden=false; $('placar').hidden=false;
-  placar(); avisoVoz(); proxima();
+  placar(); proxima();
   window.scrollTo(0,0);
 }
 function sair(){
-  parar(); if(temTTS) speechSynthesis.cancel();
+  parar(); pararSom();
   lg=null; $('tela-jogo').hidden=true; $('placar').hidden=true; $('tela-linguas').hidden=false;
   desenharLinguas();
 }
@@ -483,7 +504,6 @@ function proxima(){
   dica();
   ouvirModelo(.9);
 }
-function ouvirModelo(ritmo){ if(atual){ parar(); dizer(atual.k||atual.w,LINGUAS[lg].sr,ritmo); } }
 
 function dica(txt,cls){
   const d=$('dica');
@@ -491,48 +511,104 @@ function dica(txt,cls){
   d.className='dica'+(cls?' '+cls:'');
 }
 
-/* ---------- microfone (SpeechRecognition) ---------- */
+/* ---------- microfone (SpeechRecognition) ----------
+   O reconhecedor se comporta diferente em cada navegador, entao nada aqui depende de ele se comportar bem:
+   - o Safari costuma nao encerrar sozinho nem marcar o resultado como final: um temporizador de silencio pede
+     o fim (stop) e, se o final nao vier, vale o ultimo parcial;
+   - ha um teto de tempo por tentativa, para o botao nunca ficar preso em "ouvindo";
+   - tocar no microfone de novo quer dizer "terminei de falar";
+   - cada evento vai para o diagnostico, para dar para ver o que o navegador fez. */
+const T={espera:8000, sil:1300, fim:1500, max:10000, morto:25000};   // ms
 const ERROS={
   'no-speech':'Não ouvi nada. Toque e fale perto do aparelho.',
   'aborted':'',
   'audio-capture':'Não achei o microfone deste aparelho.',
   'not-allowed':'Preciso de permissão para usar o microfone. Libere no cadeado da barra de endereço.',
-  'service-not-allowed':'O reconhecimento de fala está desligado neste aparelho (no iPhone: ligue Siri e Ditado).',
+  'service-not-allowed':'O reconhecimento de fala está desligado neste aparelho (no iPhone: ligue Siri e Ditado nos Ajustes).',
   'network':'Sem conexão com o serviço de reconhecimento de fala.',
-  'language-not-supported':'Este navegador não reconhece esta língua.'
+  'language-not-supported':'Este navegador não reconhece esta língua.',
+  'sem-resposta':'O microfone não respondeu neste navegador. Abra o jogo direto no Chrome ou no Safari.'
 };
-function parar(){ if(rec){ const r=rec; rec=null; r.onresult=r.onerror=r.onend=null; try{ r.abort(); }catch(e){} micLigado(false); } }
+let encerrar=null, pedirFim=null;   // da tentativa em curso
+function parar(){ if(encerrar) encerrar(true); }
 function micLigado(on){ $('mic').classList.toggle('on',on); $('mic').setAttribute('aria-pressed',on); }
 
 function falar(){
   if(!SR||!atual) return;
-  if(rec){ parar(); dica(); return; }
-  if(temTTS) speechSynthesis.cancel();
-  const r=new SR();
+  if(rec){ diag('toque no microfone: terminar'); if(pedirFim) pedirFim(); return; }
+  pararSom();
+  diagNova();
+  let r;
+  try{ r=new SR(); }catch(e){ diag('não deu para criar o reconhecedor: '+e); dica('Não consegui ligar o microfone.'); return; }
   r.lang=LINGUAS[lg].sr; r.interimResults=true; r.maxAlternatives=5; r.continuous=false;
-  let fim=false, erro='';
-  r.onresult=e=>{
-    const res=e.results[e.results.length-1];
-    if(!res) return;
-    if(res.isFinal){
-      if(fim) return; fim=true;
-      const alts=Array.from(res,a=>({t:a.transcript||'',c:a.confidence}));
-      rec=null; micLigado(false);
-      try{ r.stop(); }catch(_){}
-      veredito(avaliar(alts,atual));
-    }else $('ao-vivo').textContent=res[0].transcript;
-  };
-  r.onerror=e=>{ erro=e.error||'erro'; };
-  r.onend=()=>{
-    if(fim) return;
-    rec=null; micLigado(false); $('ao-vivo').textContent='';
+  const p=atual, tm={};
+  let acabou=false, abriu=false, erro='', ultimo=null;
+  const fecha=calado=>{
+    if(acabou) return; acabou=true;
+    for(const k in tm) clearTimeout(tm[k]);
+    rec=null; encerrar=pedirFim=null; micLigado(false);
+    r.onstart=r.onaudiostart=r.onspeechstart=r.onspeechend=r.onresult=r.onerror=r.onend=null;
+    try{ r.abort(); }catch(e){}
+    if(calado||p!==atual) return;
+    if(ultimo&&ultimo.some(a=>norm(a.t))){ veredito(avaliar(ultimo,p)); return; }
+    $('ao-vivo').textContent='';
     dica(erro in ERROS?ERROS[erro]||null:(erro?'Não deu para ouvir ('+erro+'). Tente de novo.':ERROS['no-speech']));
   };
-  try{ r.start(); }catch(e){ dica('Não consegui ligar o microfone. Tente de novo.'); return; }
-  rec=r; micLigado(true);
+  const pede=()=>{
+    if(acabou||tm.fim) return;
+    clearTimeout(tm.sil);
+    diag('pedindo o resultado final');
+    try{ r.stop(); }catch(e){}
+    tm.fim=setTimeout(()=>{ diag(ultimo?'o final não veio: vale o parcial':'o reconhecedor não devolveu nada'); fecha(); },T.fim);
+  };
+  const aberto=()=>{
+    if(abriu) return; abriu=true;
+    dica('Ouvindo… fale agora','ouvindo');
+    tm.max=setTimeout(()=>{ diag('tempo máximo da tentativa'); pede(); },T.max);
+  };
+  r.onstart=()=>{ diag('microfone aberto'); aberto(); };
+  r.onaudiostart=()=>diag('som chegando do microfone');
+  r.onspeechstart=()=>diag('voz detectada');
+  r.onspeechend=()=>diag('fim da voz');
+  r.onresult=e=>{
+    aberto();
+    const res=e.results[e.results.length-1];
+    if(!res||!res.length) return;
+    ultimo=Array.from(res,a=>({t:a.transcript||'',c:a.confidence}));
+    diag((res.isFinal?'final':'parcial')+': “'+ultimo[0].t+'”'+(ultimo[0].c?' confiança '+ultimo[0].c.toFixed(2):'')+(ultimo.length>1?' +'+(ultimo.length-1)+' alternativas':''));
+    $('ao-vivo').textContent=ultimo[0].t;
+    if(res.isFinal){ fecha(); return; }
+    clearTimeout(tm.sil);
+    if(!tm.fim) tm.sil=setTimeout(()=>{ diag('silêncio depois do parcial'); pede(); },T.sil);
+  };
+  r.onerror=e=>{ erro=e.error||'erro'; diag('erro: '+erro+(e.message?' — '+e.message:'')); };
+  r.onend=()=>{ diag('reconhecedor encerrou'); fecha(); };
+  try{ r.start(); }catch(e){ diag('start falhou: '+e); dica('Não consegui ligar o microfone. Tente de novo.'); return; }
+  rec=r; encerrar=fecha; pedirFim=pede; micLigado(true);
   $('resultado').hidden=true; $('ao-vivo').textContent='';
-  dica('Ouvindo… fale agora','ouvindo');
+  dica('Ligando o microfone…','ouvindo');
+  tm.espera=setTimeout(()=>{ if(!abriu){ diag('sem resposta do reconhecedor em '+T.espera/1000+' s'); dica('Esperando o microfone… Se o navegador pediu permissão, aceite.','ouvindo'); } },T.espera);
+  tm.morto=setTimeout(()=>{ if(!abriu){ erro='sem-resposta'; diag('desisti: o reconhecedor nunca abriu o microfone'); fecha(); } },T.morto);
 }
+
+/* ---------- diagnostico: o que o navegador fez, para quem nao tem como abrir o console ---------- */
+const DG=[]; let dg0=0;
+const EMBUTIDO=/\bwv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger|GSA\//.test(navigator.userAgent)||(/iPhone|iPad|iPod/.test(navigator.userAgent)&&!/Safari\//.test(navigator.userAgent));
+function diagNova(){ dg0=performance.now(); DG.push('— tentativa: '+(lg?LINGUAS[lg].sr:'?')+', palavra '+(atual?atual.w:'?')+' —'); desenharDiag(); }
+function diag(msg){
+  if(!dg0) dg0=performance.now();
+  DG.push(((performance.now()-dg0)/1000).toFixed(1).padStart(5)+' s  '+msg);
+  while(DG.length>40) DG.shift();
+  desenharDiag();
+}
+function textoDiag(){
+  return ['navegador: '+navigator.userAgent,
+    'reconhecimento de fala: '+(window.SpeechRecognition?'SpeechRecognition':window.webkitSpeechRecognition?'webkitSpeechRecognition':'não tem'),
+    'voz do navegador: '+(temTTS?(speechSynthesis.getVoices()||[]).length+' vozes':'não tem'),
+    'conexão segura: '+(window.isSecureContext?'sim':'não')+' · dentro de outro aplicativo: '+(EMBUTIDO?'parece que sim':'não parece'),
+    '', DG.join('\n')||'(nada ainda: toque em Ouvir e depois no microfone)'].join('\n');
+}
+function desenharDiag(){ const e=$('diag-txt'); if(e) e.textContent=textoDiag(); }
 
 function veredito(v){
   const L=LINGUAS[lg], box=$('resultado');
@@ -588,8 +664,13 @@ function bip(ok){
 }
 
 /* ---------- ligacoes ---------- */
-$('b-ouvir').onclick=()=>ouvirModelo(.9);
-$('b-devagar').onclick=()=>ouvirModelo(.55);
+$('b-ouvir').onclick=()=>ouvirModelo(.9,$('b-ouvir'));
+$('b-devagar').onclick=()=>ouvirModelo(.55,$('b-devagar'));
+$('b-copiar').onclick=()=>{
+  const b=$('b-copiar'), ok=()=>{ b.textContent='Copiado'; setTimeout(()=>b.textContent='Copiar diagnóstico',1800); };
+  const marca=()=>{ const r=document.createRange(); r.selectNodeContents($('diag-txt')); const sel=getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+  if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(textoDiag()).then(ok,marca); else marca();
+};
 $('mic').onclick=falar;
 $('b-denovo').onclick=falar;
 $('b-proxima').onclick=proxima;
@@ -602,7 +683,9 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='Enter'&&!noBotao) proxima();
   else if(e.key==='o'||e.key==='O') ouvirModelo(.9);
 });
-if(temTTS){ carregarVozes(); if(speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged',carregarVozes); }
+if(temTTS){ try{ speechSynthesis.getVoices(); }catch(e){} }   // so para o navegador ja ir carregando as vozes de reserva
+if(EMBUTIDO) $('embutido').hidden=false;
+desenharDiag();
 if(!SR){ $('sem-sr').hidden=false; $('mic').disabled=true; }
 desenharLinguas();
 </script>
