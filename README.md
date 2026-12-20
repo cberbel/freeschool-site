@@ -15,6 +15,8 @@ robots.txt / sitemap.xml
 assets/         → logo (og:image)
 docs/           → documentos de projeto (não publicados no site)
 bancada/        → ferramenta de captura e análise da Fase 0 (não publicada)
+falar/          → jogo de pronúncia: sorteia uma palavra na língua escolhida, a pessoa fala e o
+                  navegador diz se entendeu (speechSynthesis + SpeechRecognition, sem servidor)
 ```
 
 ## Documentos

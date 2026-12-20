@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Falar — Free School</title>
+<meta name="description" content="Jogo de pronúncia: escolha uma língua, ouça a palavra sorteada e fale. O jogo diz se entendeu.">
+<link rel="icon" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;600;700&family=Inter:wght@400;600;700&display=swap">
+<style>
+/* /falar — jogo de pronuncia. Escolhe a lingua, sorteia uma palavra, a pessoa fala e o jogo diz se entendeu.
+   Sem servidor e sem build: a voz-modelo vem do speechSynthesis e o juiz e o SpeechRecognition do navegador,
+   configurado na lingua-alvo (um reconhecedor treinado com nativos: se ele entende, a pronuncia esta compreensivel).
+   Limite conhecido: ele nao da nota de sotaque som por som; as estrelas vem da confianca do reconhecedor.
+   O progresso fica so no aparelho (localStorage). */
+:root{--tinta:#0D0D0F;--papel:#FFFFFF;--fundo:#F1F1F3;--azul:#0038E0;--amarelo:#F8E800;--vermelho:#F80000;
+      --cinza:#6E6E73;--linha:#DCDCE1;--ok:#1d6b3f;--ok-f:#e3f6ea;--quase:#6b5e00;--quase-f:#fff8c2;
+      --erro:#b3261e;--erro-f:#fde8e6;--suave:#e8ecfb;color-scheme:light}
+@media (prefers-color-scheme: dark){:root{--tinta:#F2F2F4;--papel:#17171A;--fundo:#0E0E10;--azul:#5b83ff;--cinza:#A0A0A8;
+      --linha:#2C2C31;--ok:#5fc48a;--ok-f:#16321f;--quase:#f2e66b;--quase-f:#3a3500;--erro:#ff8a80;--erro-f:#3b1512;
+      --suave:#1d2440;color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+html{-webkit-text-size-adjust:100%}
+body{font:16px/1.5 'Inter',system-ui,sans-serif;background:var(--fundo);color:var(--tinta);min-height:100vh;min-height:100dvh;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--azul);outline-offset:2px}
+[hidden]{display:none!important}
+
+header{background:var(--papel);border-bottom:1px solid var(--linha);padding:10px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+.logo{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--tinta)}
+.stack{display:flex;flex-direction:column;align-items:center;gap:2px}.sq{display:block;border-radius:2px}
+.sq-r{width:7px;height:7px;background:#F80000}.sq-y{width:13px;height:13px;background:#F8E800}.sq-b{width:21px;height:21px;background:#0038E0}
+.word{display:flex;flex-direction:column;line-height:.9;font-family:'Poppins',sans-serif}.word b{font-weight:700;font-size:15px}.word i{font-style:normal;font-weight:300;font-size:15px}
+.est{font:600 14px 'Poppins',sans-serif;color:var(--cinza);margin-left:2px;padding-left:12px;border-left:1px solid var(--linha)}
+.placar{margin-left:auto;display:flex;gap:6px}
+.chip{font-size:12.5px;font-weight:700;background:var(--fundo);border-radius:99px;padding:4px 10px;white-space:nowrap;color:var(--cinza)}
+.chip b{color:var(--tinta);font-variant-numeric:tabular-nums}
+
+main{max-width:560px;margin:0 auto;padding:20px 16px 48px}
+h1{font:700 24px/1.2 'Poppins',sans-serif;margin-bottom:4px;text-wrap:balance}
+.lead{color:var(--cinza);margin-bottom:18px}
+.aviso{background:var(--quase-f);color:var(--quase);border-radius:12px;padding:12px 14px;font-size:14.5px;margin-bottom:16px}
+.aviso b{font-weight:700}
+
+/* escolha da lingua */
+.linguas{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.lingua{background:var(--papel);border:1px solid var(--linha);border-radius:16px;padding:16px 14px 12px;text-align:left;display:flex;flex-direction:column;gap:2px;transition:transform .12s,border-color .12s}
+.lingua:hover{border-color:var(--tinta)}.lingua:active{transform:scale(.98)}
+.lingua .nat{font:700 26px/1.15 'Poppins','Hiragino Sans','Noto Sans CJK JP','Apple SD Gothic Neo','Malgun Gothic',sans-serif;display:flex;align-items:center;gap:8px}
+.lingua .nat::before{content:'';width:10px;height:10px;border-radius:2px;background:var(--c);flex:none}
+.lingua .pt{color:var(--cinza);font-size:14px;font-weight:600}
+.lingua .feito{font-size:12px;color:var(--cinza);margin-top:8px}
+.trilho{height:5px;background:var(--fundo);border-radius:99px;overflow:hidden;margin-top:4px}
+.trilho i{display:block;height:100%;background:var(--ok);border-radius:99px;transition:width .3s}
+
+/* jogo */
+.voltar{background:none;border:0;color:var(--cinza);font-weight:700;font-size:14px;padding:6px 0;margin-bottom:8px}
+.carta{background:var(--papel);border:1px solid var(--linha);border-radius:20px;padding:22px 18px 18px;text-align:center}
+.emoji{font-size:64px;line-height:1.1}
+.palavra{font:700 46px/1.15 'Poppins','Hiragino Sans','Noto Sans CJK JP','PingFang SC','Apple SD Gothic Neo','Malgun Gothic',sans-serif;margin-top:6px;overflow-wrap:anywhere}
+.palavra.cjk{font-size:58px;font-weight:600}
+.palavra.longa{font-size:36px}.palavra.cjk.longa{font-size:44px}
+.leitura{font-size:18px;color:var(--azul);font-weight:600;margin-top:2px}
+.leitura:empty,.dica:empty,.ao-vivo:empty{display:none}
+.significado{color:var(--cinza);font-size:15px;margin-top:2px}
+.ouvir{display:flex;gap:8px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+.b2{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--linha);background:var(--papel);border-radius:99px;padding:9px 16px;font-weight:700;font-size:14.5px}
+.b2:hover{border-color:var(--tinta)}
+.b2 svg{width:18px;height:18px;flex:none}
+.sem-voz{font-size:13px;color:var(--cinza);margin-top:10px}
+
+.falar{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:22px}
+.mic{width:92px;height:92px;border-radius:50%;border:0;background:var(--azul);color:#fff;display:grid;place-items:center;position:relative;transition:transform .12s,background .15s}
+.mic:active{transform:scale(.95)}
+.mic svg{width:38px;height:38px}
+.mic:disabled{background:var(--linha);color:var(--cinza);cursor:not-allowed}
+.mic.on{background:var(--vermelho)}
+.mic.on::after{content:'';position:absolute;inset:-6px;border-radius:50%;border:3px solid var(--vermelho);animation:pulso 1.2s ease-out infinite}
+@keyframes pulso{from{transform:scale(.92);opacity:.9}to{transform:scale(1.28);opacity:0}}
+@media (prefers-reduced-motion: reduce){.mic.on::after{animation:none;opacity:.5}}
+.dica{font-weight:700;font-size:15px;text-align:center}
+.dica.ouvindo{color:var(--vermelho)}
+.ao-vivo{color:var(--cinza);font-size:15px;text-align:center;overflow-wrap:anywhere}
+
+.resultado{border-radius:16px;padding:14px 16px;margin-top:14px;text-align:left;background:var(--fundo)}
+.resultado.ok{background:var(--ok-f)}.resultado.quase{background:var(--quase-f)}.resultado.errado{background:var(--erro-f)}
+.resultado .topo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.resultado .v{font:700 20px/1.2 'Poppins',sans-serif}
+.ok .v{color:var(--ok)}.quase .v{color:var(--quase)}.errado .v{color:var(--erro)}
+.estrelas{margin-left:auto;background:#0D0D0F;border-radius:99px;padding:2px 10px 3px;font-size:17px;letter-spacing:2px;color:#55555c;white-space:nowrap}
+.estrelas b{color:#F8E800;font-weight:400}
+.resultado p{font-size:14.5px;margin-top:4px}
+.comp{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin-top:8px;font-size:14.5px;align-items:baseline}
+.comp dt{color:var(--cinza);font-size:13px}
+.comp dd{font-weight:700;font-size:19px;overflow-wrap:anywhere}
+.comp mark{background:none;color:var(--erro);text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+.acoes{display:flex;gap:8px;margin-top:14px}
+.b1{flex:1;border:0;border-radius:12px;padding:14px 12px;font-weight:700;font-size:15.5px;background:var(--tinta);color:var(--papel)}
+.b1.sec{background:var(--papel);color:var(--tinta);border:1px solid var(--linha);flex:0 1 auto;padding-inline:18px}
+.acoes.tentar{flex-direction:row-reverse}
+.pular{display:block;margin:14px auto 0;background:none;border:0;color:var(--cinza);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.progresso{color:var(--cinza);font-size:13px;text-align:center;margin-top:14px}
+.atalhos{display:none;color:var(--cinza);font-size:12.5px;text-align:center;margin-top:6px}
+@media (hover:hover) and (pointer:fine){.atalhos{display:block}}
+kbd{font:600 11.5px 'Inter',sans-serif;border:1px solid var(--linha);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--papel)}
+
+details{margin-top:22px;color:var(--cinza);font-size:14px}
+summary{font-weight:700;cursor:pointer;padding:4px 0}
+details p{margin-top:6px}
+
+@media (min-width:640px){
+  main{padding-top:32px}h1{font-size:28px}
+  .linguas{grid-template-columns:repeat(4,1fr)}
+  .lingua .nat{font-size:22px}
+  .carta{padding:30px 28px 24px}.emoji{font-size:76px}
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="/" aria-label="Free School — início"><span class="stack" aria-hidden="true"><span class="sq sq-r"></span><span class="sq sq-y"></span><span class="sq sq-b"></span></span><span class="word"><b>free</b><i>school</i></span></a>
+  <span class="est">Falar</span>
+  <div class="placar" id="placar" hidden>
+    <span class="chip">Acertos <b id="n-ok">0</b></span>
+    <span class="chip">Sequência <b id="n-seq">0</b></span>
+  </div>
+</header>
+
+<main>
+  <!-- escolha da lingua -->
+  <section id="tela-linguas">
+    <h1>Em que língua vamos falar?</h1>
+    <p class="lead">Eu sorteio uma palavra, você ouve e fala. Eu digo se entendi.</p>
+    <div class="aviso" id="sem-sr" hidden><b>Este navegador não reconhece fala.</b> Dá para ouvir as palavras, mas para o jogo dizer se você acertou, abra no Chrome (computador ou Android), no Edge ou no Safari do iPhone.</div>
+    <div class="linguas" id="linguas"></div>
+    <details>
+      <summary>Como o jogo sabe se eu falei certo?</summary>
+      <p>Ele usa o reconhecimento de fala do navegador, ajustado para a língua escolhida e treinado com quem fala essa língua desde criança. Se ele entende a palavra que você disse, sua pronúncia está compreensível. As estrelas mostram quanta certeza ele teve.</p>
+      <p>Ele não dá nota de sotaque som por som. Quando erra, mostra o que ouviu, e é aí que dá para ver onde a palavra saiu diferente.</p>
+      <p>Para transcrever, o navegador envia o áudio ao serviço de voz dele (Google no Chrome, Apple no Safari). O jogo não grava nem guarda áudio; só o seu progresso fica salvo neste aparelho.</p>
+    </details>
+  </section>
+
+  <!-- jogo -->
+  <section id="tela-jogo" hidden>
+    <button class="voltar" id="voltar" type="button">← Trocar de língua</button>
+    <div class="carta">
+      <div class="emoji" id="emoji" aria-hidden="true"></div>
+      <div class="palavra" id="palavra"></div>
+      <div class="leitura" id="leitura"></div>
+      <div class="significado" id="significado"></div>
+      <div class="ouvir">
+        <button class="b2" id="b-ouvir" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>Ouvir</button>
+        <button class="b2" id="b-devagar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>Devagar</button>
+      </div>
+      <p class="sem-voz" id="sem-voz" hidden></p>
+
+      <div class="falar">
+        <button class="mic" id="mic" type="button" aria-label="Falar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/></svg></button>
+        <div class="dica" id="dica" role="status"></div>
+        <div class="ao-vivo" id="ao-vivo" aria-hidden="true"></div>
+      </div>
+
+      <div class="resultado" id="resultado" role="status" aria-live="polite" hidden></div>
+      <div class="acoes" id="acoes" hidden>
+        <button class="b1 sec" id="b-denovo" type="button">Falar de novo</button>
+        <button class="b1" id="b-proxima" type="button">Próxima palavra →</button>
+      </div>
+    </div>
+    <button class="pular" id="b-pular" type="button">Pular esta palavra</button>
+    <p class="progresso" id="progresso"></p>
+    <p class="atalhos"><kbd>Espaço</kbd> falar · <kbd>O</kbd> ouvir · <kbd>Enter</kbd> próxima</p>
+  </section>
+</main>
+
+<script>
+/* ---------- conceitos: desenho + significado em portugues ---------- */
+const C = {
+  ola:['🙋','olá'], bomdia:['🌅','bom dia'], obrigado:['🙏','obrigado'], tchau:['👋','tchau'],
+  gato:['🐱','gato'], cachorro:['🐶','cachorro'], cachorrinho:['🐶','cachorrinho'], passaro:['🐦','pássaro'], peixe:['🐟','peixe'], esquilo:['🐿️','esquilo'],
+  agua:['💧','água'], leite:['🥛','leite'], pao:['🍞','pão'], maca:['🍎','maçã'], cha:['🍵','chá'], sushi:['🍣','sushi'],
+  casa:['🏠','casa'], escola:['🏫','escola'], livro:['📖','livro'], relogio:['⏰','relógio'],
+  carro:['🚗','carro'], trem:['🚆','trem'], bicicleta:['🚲','bicicleta'], aviao:['✈️','avião'],
+  sol:['☀️','sol'], lua:['🌙','lua'], estrela:['⭐','estrela'], chuva:['🌧️','chuva'], flor:['🌷','flor'], cerejeira:['🌸','flor de cerejeira'],
+  arvore:['🌳','árvore'], montanha:['⛰️','montanha'], mar:['🌊','mar'], praia:['🏖️','praia'], mundo:['🌍','mundo'],
+  amigo:['🧑‍🤝‍🧑','amigo'], mae:['👩','mãe'], pai:['👨','pai'], crianca:['🧒','criança'], professor:['🧑‍🏫','professor'], nome:['📛','nome'],
+  vermelho:['🟥','vermelho'], azul:['🟦','azul'], grande:['🐘','grande'], pequeno:['🐜','pequeno'],
+  gostoso:['😋','gostoso'], fofo:['🥰','fofo'], mao:['✋','mão'], olho:['👁️','olho'], tres:['3️⃣','três']
+};
+
+/* ---------- palavras por lingua ----------
+   Cada entrada: [conceito, palavra, leitura, homofonos aceitos].
+   Os homofonos sao outras grafias que o reconhecedor pode devolver para o MESMO som (sun/son, 花/鼻, 茶/查).
+   Em mandarim so entram homofonos de mesmo tom, entao tom errado conta como erro.
+   Japones tem um campo a mais: [conceito, palavra, kana, romaji, homofonos]. */
+const jp = (c,w,k,r,a=[]) => ({c,w,k,r:(k===w?r:k+' · '+r),a});
+const pl = (c,w,r='',a=[]) => ({c,w,r,a});
+const LINGUAS = {
+  ja:{pt:'Japonês', nat:'日本語', sr:'ja-JP', cjk:true, p:[
+    jp('ola','こんにちは','こんにちは','konnichiwa',['今日は','こんにちわ']),
+    jp('bomdia','おはよう','おはよう','ohayō',['お早う','おはよー']),
+    jp('obrigado','ありがとう','ありがとう','arigatō',['有難う','有り難う','ありがとー']),
+    jp('tchau','さようなら','さようなら','sayōnara',['さよなら','左様なら']),
+    jp('gato','猫','ねこ','neko'), jp('cachorro','犬','いぬ','inu',['戌']),
+    jp('passaro','鳥','とり','tori',['取り','鶏','撮り','酉']), jp('peixe','魚','さかな','sakana',['肴']),
+    jp('agua','水','みず','mizu'), jp('leite','牛乳','ぎゅうにゅう','gyūnyū'), jp('pao','パン','パン','pan'),
+    jp('maca','りんご','りんご','ringo',['林檎']), jp('cha','お茶','おちゃ','ocha'), jp('sushi','寿司','すし','sushi',['鮨','寿し','鮓']),
+    jp('casa','家','いえ','ie',['言え','癒え']), jp('escola','学校','がっこう','gakkō'), jp('livro','本','ほん','hon'),
+    jp('relogio','時計','とけい','tokei'), jp('carro','車','くるま','kuruma'), jp('trem','電車','でんしゃ','densha'),
+    jp('bicicleta','自転車','じてんしゃ','jitensha'), jp('aviao','飛行機','ひこうき','hikōki'),
+    jp('sol','太陽','たいよう','taiyō',['大洋']), jp('lua','月','つき','tsuki',['付き','突き','尽き','就き']),
+    jp('estrela','星','ほし','hoshi',['干し','欲し']), jp('chuva','雨','あめ','ame',['飴','天']),
+    jp('flor','花','はな','hana',['鼻','華']), jp('cerejeira','桜','さくら','sakura',['櫻']),
+    jp('montanha','山','やま','yama'), jp('mar','海','うみ','umi',['膿','生み','産み']),
+    jp('amigo','友達','ともだち','tomodachi',['友だち']), jp('mae','お母さん','おかあさん','okāsan'), jp('pai','お父さん','おとうさん','otōsan'),
+    jp('crianca','子供','こども','kodomo',['子ども']), jp('professor','先生','せんせい','sensei',['先制','宣誓','専制']),
+    jp('nome','名前','なまえ','namae'), jp('vermelho','赤','あか','aka',['垢','紅','朱']), jp('azul','青','あお','ao',['蒼','碧']),
+    jp('grande','大きい','おおきい','ōkii'), jp('pequeno','小さい','ちいさい','chiisai'),
+    jp('gostoso','美味しい','おいしい','oishii'), jp('fofo','可愛い','かわいい','kawaii')
+  ]},
+  en:{pt:'Inglês', nat:'English', sr:'en-US', p:[
+    pl('ola','hello','',['hallo']), pl('bomdia','good morning'), pl('obrigado','thank you'), pl('tchau','goodbye'),
+    pl('gato','cat'), pl('cachorro','dog'), pl('passaro','bird'), pl('peixe','fish'), pl('esquilo','squirrel'),
+    pl('agua','water'), pl('leite','milk'), pl('pao','bread',"",['bred']), pl('maca','apple'), pl('cha','tea','',['t','tee']),
+    pl('casa','house'), pl('escola','school'), pl('livro','book'), pl('relogio','clock'),
+    pl('carro','car'), pl('trem','train'), pl('bicicleta','bicycle'), pl('aviao','airplane','',['aeroplane']),
+    pl('sol','sun','',['son']), pl('lua','moon'), pl('estrela','star'), pl('chuva','rain','',['reign','rein']),
+    pl('flor','flower','',['flour']), pl('arvore','tree'), pl('montanha','mountain'), pl('mar','sea','',['see','c']),
+    pl('praia','beach','',['beech']), pl('mundo','world','',['whirled']),
+    pl('amigo','friend'), pl('mae','mother'), pl('pai','father'), pl('crianca','child'), pl('professor','teacher'), pl('nome','name'),
+    pl('vermelho','red','',['read']), pl('azul','blue','',['blew']), pl('grande','big'), pl('pequeno','small'),
+    pl('gostoso','delicious'), pl('fofo','cute'), pl('mao','hand'), pl('olho','eye','',['i','aye']), pl('tres','three','',['3'])
+  ]},
+  es:{pt:'Espanhol', nat:'Español', sr:'es-ES', p:[
+    pl('ola','hola','',['ola']), pl('bomdia','buenos días'), pl('obrigado','gracias'), pl('tchau','adiós','',['a dios']),
+    pl('gato','gato'), pl('cachorro','perro'), pl('passaro','pájaro'), pl('peixe','pez'),
+    pl('agua','agua'), pl('leite','leche'), pl('pao','pan'), pl('maca','manzana'), pl('cha','té','',['te']),
+    pl('casa','casa'), pl('escola','escuela'), pl('livro','libro'), pl('relogio','reloj'),
+    pl('carro','coche'), pl('trem','tren'), pl('bicicleta','bicicleta'), pl('aviao','avión'),
+    pl('sol','sol'), pl('lua','luna'), pl('estrela','estrella'), pl('chuva','lluvia'), pl('flor','flor'), pl('arvore','árbol'),
+    pl('montanha','montaña'), pl('mar','mar'), pl('praia','playa'), pl('mundo','mundo'),
+    pl('amigo','amigo'), pl('mae','madre'), pl('pai','padre'), pl('crianca','niño'), pl('professor','profesor'), pl('nome','nombre'),
+    pl('vermelho','rojo'), pl('azul','azul'), pl('grande','grande'), pl('pequeno','pequeño'),
+    pl('gostoso','delicioso'), pl('fofo','bonito'), pl('mao','mano'), pl('olho','ojo')
+  ]},
+  fr:{pt:'Francês', nat:'Français', sr:'fr-FR', p:[
+    pl('ola','bonjour'), pl('obrigado','merci'), pl('tchau','au revoir'),
+    pl('gato','chat','',['chats','chas','shah']), pl('cachorro','chien','',['chiens']), pl('passaro','oiseau','',['oiseaux']),
+    pl('peixe','poisson','',['poissons']), pl('agua','eau','',['eaux','oh','ô','o','haut','hauts','au','aux','ho']),
+    pl('leite','lait','',['laits','laid','laids','les','lai','laie']), pl('pao','pain','',['pains','pin','pins','peint','peins']),
+    pl('maca','pomme','',['pommes','paume','paumes']), pl('cha','thé','',['thés','té','t','tes']),
+    pl('casa','maison','',['maisons']), pl('escola','école','',['écoles']), pl('livro','livre','',['livres']), pl('relogio','horloge','',['horloges']),
+    pl('carro','voiture','',['voitures']), pl('trem','train','',['trains']), pl('bicicleta','vélo','',['vélos']), pl('aviao','avion','',['avions']),
+    pl('sol','soleil','',['soleils']), pl('lua','lune','',['lunes']), pl('estrela','étoile','',['étoiles']), pl('chuva','pluie','',['pluies']),
+    pl('flor','fleur','',['fleurs']), pl('arvore','arbre','',['arbres']), pl('montanha','montagne','',['montagnes']),
+    pl('mar','mer','',['mers','mère','mères','maire']), pl('praia','plage','',['plages']), pl('mundo','monde','',['mondes']),
+    pl('amigo','ami','',['amie','amis','amies']), pl('mae','mère','',['mères','mer','maire']), pl('pai','père','',['pères','pair','paire','perd','pers']),
+    pl('crianca','enfant','',['enfants']), pl('professor','professeur','',['professeure','professeurs']), pl('nome','nom','',['noms','non']),
+    pl('vermelho','rouge','',['rouges']), pl('azul','bleu','',['bleue','bleus','bleues']), pl('grande','grand','',['grands']), pl('pequeno','petit','',['petits']),
+    pl('gostoso','délicieux'), pl('fofo','mignon','',['mignons']), pl('mao','main','',['mains','maint']), pl('olho','œil')
+  ]},
+  de:{pt:'Alemão', nat:'Deutsch', sr:'de-DE', p:[
+    pl('ola','Hallo'), pl('bomdia','Guten Morgen'), pl('obrigado','Danke'), pl('tchau','Tschüss','',['tschüs']),
+    pl('gato','Katze'), pl('cachorro','Hund'), pl('passaro','Vogel'), pl('peixe','Fisch'), pl('esquilo','Eichhörnchen'),
+    pl('agua','Wasser'), pl('leite','Milch'), pl('pao','Brot'), pl('maca','Apfel'), pl('cha','Tee','',['t','te']),
+    pl('casa','Haus'), pl('escola','Schule'), pl('livro','Buch'), pl('relogio','Uhr','',['ur']),
+    pl('carro','Auto'), pl('trem','Zug'), pl('bicicleta','Fahrrad'), pl('aviao','Flugzeug'),
+    pl('sol','Sonne'), pl('lua','Mond'), pl('estrela','Stern'), pl('chuva','Regen'), pl('flor','Blume'), pl('arvore','Baum'),
+    pl('montanha','Berg'), pl('mar','Meer','',['mehr']), pl('praia','Strand'), pl('mundo','Welt'),
+    pl('amigo','Freund'), pl('mae','Mutter'), pl('pai','Vater'), pl('crianca','Kind'), pl('professor','Lehrer','',['leerer']), pl('nome','Name'),
+    pl('vermelho','rot'), pl('azul','blau'), pl('grande','groß'), pl('pequeno','klein'),
+    pl('gostoso','lecker'), pl('fofo','süß'), pl('mao','Hand'), pl('olho','Auge')
+  ]},
+  it:{pt:'Italiano', nat:'Italiano', sr:'it-IT', p:[
+    pl('ola','ciao'), pl('bomdia','buongiorno'), pl('obrigado','grazie'), pl('tchau','arrivederci'),
+    pl('gato','gatto'), pl('cachorro','cane'), pl('passaro','uccello'), pl('peixe','pesce'),
+    pl('agua','acqua'), pl('leite','latte'), pl('pao','pane'), pl('maca','mela'), pl('cha','tè','',['te','thè','the']),
+    pl('casa','casa'), pl('escola','scuola'), pl('livro','libro'), pl('relogio','orologio'),
+    pl('carro','macchina'), pl('trem','treno'), pl('bicicleta','bicicletta'), pl('aviao','aereo'),
+    pl('sol','sole'), pl('lua','luna'), pl('estrela','stella'), pl('chuva','pioggia'), pl('flor','fiore'), pl('arvore','albero'),
+    pl('montanha','montagna'), pl('mar','mare'), pl('praia','spiaggia'), pl('mundo','mondo'),
+    pl('amigo','amico'), pl('mae','madre'), pl('pai','padre'), pl('crianca','bambino'), pl('professor','insegnante'), pl('nome','nome'),
+    pl('vermelho','rosso'), pl('azul','blu','',['blue']), pl('grande','grande'), pl('pequeno','piccolo'),
+    pl('gostoso','delizioso'), pl('fofo','carino'), pl('mao','mano'), pl('olho','occhio')
+  ]},
+  zh:{pt:'Mandarim', nat:'中文', sr:'zh-CN', cjk:true, p:[
+    pl('ola','你好','nǐ hǎo'), pl('bomdia','早上好','zǎoshang hǎo'), pl('obrigado','谢谢','xièxie'), pl('tchau','再见','zàijiàn'),
+    pl('gato','猫','māo'), pl('cachorro','狗','gǒu',['苟','枸']), pl('passaro','鸟','niǎo'), pl('peixe','鱼','yú',['于','余','愚','娱','渔','榆']),
+    pl('agua','水','shuǐ'), pl('leite','牛奶','niúnǎi'), pl('pao','面包','miànbāo'), pl('maca','苹果','píngguǒ'), pl('cha','茶','chá',['查','察','茬']),
+    pl('casa','家','jiā',['加','佳','嘉']), pl('escola','学校','xuéxiào'), pl('livro','书','shū',['输','叔','舒','梳','殊','疏']), pl('relogio','时钟','shízhōng'),
+    pl('carro','汽车','qìchē'), pl('trem','火车','huǒchē'), pl('bicicleta','自行车','zìxíngchē'), pl('aviao','飞机','fēijī'),
+    pl('sol','太阳','tàiyáng'), pl('lua','月亮','yuèliang'), pl('estrela','星星','xīngxing'), pl('chuva','雨','yǔ',['语','与','宇','羽','予']),
+    pl('flor','花','huā'), pl('arvore','树','shù',['数','术','束','述','竖']), pl('montanha','山','shān',['删','衫','杉','珊']), pl('mar','大海','dàhǎi'),
+    pl('amigo','朋友','péngyou'), pl('mae','妈妈','māma'), pl('pai','爸爸','bàba'), pl('crianca','孩子','háizi'), pl('professor','老师','lǎoshī'), pl('nome','名字','míngzi'),
+    pl('vermelho','红色','hóngsè'), pl('azul','蓝色','lánsè'), pl('gostoso','好吃','hǎochī'), pl('fofo','可爱','kě’ài'),
+    pl('mao','手','shǒu',['首','守']), pl('olho','眼睛','yǎnjing')
+  ]},
+  ko:{pt:'Coreano', nat:'한국어', sr:'ko-KR', cjk:true, p:[
+    pl('ola','안녕하세요','annyeonghaseyo'), pl('obrigado','감사합니다','gamsahamnida'), pl('tchau','안녕','annyeong'),
+    pl('gato','고양이','goyangi'), pl('cachorrinho','강아지','gangaji'), pl('peixe','물고기','mulgogi'),
+    pl('agua','물','mul'), pl('leite','우유','uyu'), pl('pao','빵','ppang'), pl('maca','사과','sagwa'),
+    pl('casa','집','jip'), pl('escola','학교','hakgyo'), pl('livro','책','chaek'), pl('relogio','시계','sigye'),
+    pl('carro','자동차','jadongcha'), pl('trem','기차','gicha'), pl('bicicleta','자전거','jajeongeo'), pl('aviao','비행기','bihaenggi'),
+    pl('sol','태양','taeyang'), pl('lua','달','dal'), pl('estrela','별','byeol'), pl('chuva','비','bi'), pl('flor','꽃','kkot'), pl('arvore','나무','namu'),
+    pl('montanha','산','san'), pl('mar','바다','bada'),
+    pl('amigo','친구','chingu'), pl('mae','엄마','eomma'), pl('pai','아빠','appa'), pl('crianca','아이','ai'), pl('professor','선생님','seonsaengnim'), pl('nome','이름','ireum'),
+    pl('vermelho','빨간색','ppalgansaek'), pl('azul','파란색','paransaek'), pl('gostoso','맛있어요','masisseoyo'), pl('fofo','귀여워요','gwiyeowoyo'),
+    pl('mao','손','son'), pl('olho','눈','nun')
+  ]}
+};
+const ORDEM = ['ja','en','es','fr','de','it','zh','ko'];
+const CORES = ['#F80000','#F8E800','#0038E0'];
+
+/* ---------- comparacao ---------- */
+// Tira o que nao e som: caixa, pontuacao, espacos. Katakana vira hiragana. Acentos ficam (ü≠u, é≠e sao sons diferentes).
+function norm(s){
+  return String(s).normalize('NFKC').toLowerCase()
+    .replace(/ß/g,'ss').replace(/œ/g,'oe').replace(/æ/g,'ae')
+    .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0)-0x60))
+    .replace(/[\p{P}\p{S}\p{Z}\s]/gu,'');
+}
+function distancia(a,b){
+  a=Array.from(a); b=Array.from(b);
+  let ant=Array.from({length:b.length+1},(_,j)=>j);
+  for(let i=1;i<=a.length;i++){
+    const cur=[i];
+    for(let j=1;j<=b.length;j++) cur[j]=Math.min(ant[j]+1,cur[j-1]+1,ant[j-1]+(a[i-1]===b[j-1]?0:1));
+    ant=cur;
+  }
+  return ant[b.length];
+}
+function semelhanca(a,b){ const m=Math.max(Array.from(a).length,Array.from(b).length); return m?1-distancia(a,b)/m:0; }
+function formas(p){ return [p.w, ...(p.k&&p.k!==p.w?[p.k]:[]), ...p.a]; }
+function estrelas(pos,conf){ if(pos>0) return 1; if(!conf) return 3; return conf>=.75?3:conf>=.45?2:1; }
+
+// alts: [{t: transcricao, c: confianca}] na ordem do reconhecedor. Devolve o veredito.
+function avaliar(alts,p){
+  const fs=formas(p), ns=fs.map(norm);
+  for(let i=0;i<alts.length;i++){
+    const n=norm(alts[i].t); if(!n) continue;
+    if(ns.some(a=>n===a||n===a+a||n===a+a+a))   // a palavra, ou ela repetida ("neko, neko")
+      return {ok:true, estrelas:estrelas(i,alts[i].c), ouvido:alts[i].t.trim(), primeiro:i>0?alts[0].t.trim():''};
+  }
+  const ouvido=(alts[0]&&alts[0].t||'').trim(), n0=norm(ouvido);
+  let melhor=0, alvo=fs[0];
+  ns.forEach((a,j)=>{ const s=semelhanca(n0,a); if(s>melhor){ melhor=s; alvo=fs[j]; } });
+  return {ok:false, quase:melhor>=.5, ouvido, alvo};
+}
+
+// Marca, nas duas pontas, as letras que nao batem (maior subsequencia comum).
+function diferencas(a,b){
+  a=Array.from(a); b=Array.from(b);
+  const eq=(x,y)=>norm(x)===norm(y)&&norm(x)!=='';
+  const T=Array.from({length:a.length+1},()=>new Array(b.length+1).fill(0));
+  for(let i=a.length-1;i>=0;i--) for(let j=b.length-1;j>=0;j--)
+    T[i][j]=eq(a[i],b[j])?T[i+1][j+1]+1:Math.max(T[i+1][j],T[i][j+1]);
+  const ma=a.map(()=>true), mb=b.map(()=>true);
+  for(let i=0,j=0;i<a.length&&j<b.length;){
+    if(eq(a[i],b[j])){ ma[i]=mb[j]=false; i++; j++; }
+    else if(T[i+1][j]>=T[i][j+1]) i++; else j++;
+  }
+  const semSom=ch=>norm(ch)==='';
+  return [a.map((ch,i)=>({ch,dif:ma[i]&&!semSom(ch)})), b.map((ch,j)=>({ch,dif:mb[j]&&!semSom(ch)}))];
+}
+
+/* ---------- voz-modelo (speechSynthesis) ---------- */
+const temTTS = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let vozes=[];
+function carregarVozes(){ if(temTTS){ vozes=speechSynthesis.getVoices()||[]; avisoVoz(); } }
+function vozPara(sr){
+  const alvo=sr.toLowerCase(), pre=alvo.slice(0,2);
+  let melhor=null, nota=-99;
+  for(const v of vozes){
+    const l=(v.lang||'').replace('_','-').toLowerCase();
+    if(!l.startsWith(pre)) continue;
+    let n=0;
+    if(l===alvo) n+=4;
+    if(/natural|neural|premium|enhanced|siri/i.test(v.name)) n+=3;
+    if(/google|microsoft|samantha|kyoko|o-ren|tingting|yuna|am[eé]lie|thomas|anna|alice|m[oó]nica/i.test(v.name)) n+=2;
+    if(v.default) n+=1;
+    if(/compact|eloquence|albert|bahh|bells|boing|bubbles|cellos|wobble|jester|organ|superstar|trinoids|whisper|zarvox|good news|bad news|junior|ralph|fred|kathy/i.test(v.name+' '+(v.voiceURI||''))) n-=6;
+    if(n>nota){ nota=n; melhor=v; }
+  }
+  return melhor;
+}
+function dizer(texto,sr,ritmo){
+  if(!temTTS) return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(texto);
+  u.lang=sr; u.rate=ritmo;
+  const v=vozPara(sr); if(v) u.voice=v;
+  speechSynthesis.speak(u);
+}
+function avisoVoz(){
+  const el=$('sem-voz'); if(!el||!lg) return;
+  const L=LINGUAS[lg];
+  let txt='';
+  if(!temTTS) txt='Este navegador não tem voz para tocar a palavra.';
+  else if(vozes.length && !vozPara(L.sr)) txt='Este aparelho não tem voz em '+L.pt.toLowerCase()+' instalada; o botão Ouvir pode ficar mudo.';
+  el.textContent=txt; el.hidden=!txt;
+}
+
+/* ---------- progresso salvo no aparelho ---------- */
+const CHAVE='fs-falar-v1';
+let salvo={};
+try{ salvo=JSON.parse(localStorage.getItem(CHAVE)||'{}')||{}; }catch(e){ salvo={}; }
+function acertadas(l){ return (salvo[l]&&salvo[l].ok)||[]; }
+function marcarAcerto(l,c){
+  const s=salvo[l]||(salvo[l]={ok:[]});
+  if(!s.ok.includes(c)) s.ok.push(c);
+  try{ localStorage.setItem(CHAVE,JSON.stringify(salvo)); }catch(e){}
+}
+
+/* ---------- jogo ---------- */
+const $=id=>document.getElementById(id);
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let lg=null, baralho=[], fila=[], voltou=new Set(), rodada=0, atual=null, resolvida=false, tentou=false, rec=null;
+const sessao={ok:0,seq:0};
+
+function el(tag,cls,txt){ const e=document.createElement(tag); if(cls) e.className=cls; if(txt!=null) e.textContent=txt; return e; }
+function embaralhar(v){ for(let i=v.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [v[i],v[j]]=[v[j],v[i]]; } return v; }
+
+function desenharLinguas(){
+  const box=$('linguas'); box.textContent='';
+  ORDEM.forEach((id,i)=>{
+    const L=LINGUAS[id], feitas=acertadas(id).filter(c=>L.p.some(p=>p.c===c)).length;
+    const b=el('button','lingua'); b.type='button'; b.style.setProperty('--c',CORES[i%3]); b.dataset.lg=id;
+    const nat=el('span','nat',L.nat); nat.lang=L.sr;
+    b.append(nat, el('span','pt',L.pt), el('span','feito',feitas?feitas+' de '+L.p.length+' palavras':L.p.length+' palavras'));
+    const tr=el('span','trilho'), barra=el('i'); barra.style.width=(100*feitas/L.p.length)+'%'; tr.append(barra); b.append(tr);
+    b.onclick=()=>comecar(id);
+    box.append(b);
+  });
+}
+
+function comecar(id){
+  lg=id; baralho=[]; fila=[]; voltou.clear(); rodada=0; atual=null; sessao.ok=0; sessao.seq=0;
+  $('tela-linguas').hidden=true; $('tela-jogo').hidden=false; $('placar').hidden=false;
+  placar(); avisoVoz(); proxima();
+  window.scrollTo(0,0);
+}
+function sair(){
+  parar(); if(temTTS) speechSynthesis.cancel();
+  lg=null; $('tela-jogo').hidden=true; $('placar').hidden=true; $('tela-linguas').hidden=false;
+  desenharLinguas();
+}
+function placar(){
+  $('n-ok').textContent=sessao.ok; $('n-seq').textContent=sessao.seq;
+  const L=LINGUAS[lg], n=acertadas(lg).filter(c=>L.p.some(p=>p.c===c)).length;
+  $('progresso').textContent=n+' de '+L.p.length+' palavras já acertadas em '+L.pt.toLowerCase();
+}
+
+// Sorteio sem repetir: baralho embaralhado, com as palavras ainda nao acertadas saindo primeiro.
+// Palavra tentada e nao acertada entra numa fila e reaparece 3 rodadas depois, uma unica vez por volta do baralho
+// (se voltasse sempre, o jogo ficaria preso nas mesmas palavras). Palavra pulada sem tentar so volta na proxima volta.
+function proxima(){
+  parar();
+  const L=LINGUAS[lg];
+  if(atual&&tentou&&!resolvida&&!voltou.has(atual)){ voltou.add(atual); fila.push({p:atual,em:rodada+3}); }
+  rodada++;
+  let prox;
+  if(fila.length&&(fila[0].em<=rodada||(!baralho.length&&fila[0].p!==atual))) prox=fila.shift().p;
+  else{
+    if(!baralho.length){
+      const ja=new Set(acertadas(lg));
+      fila=[]; voltou.clear();
+      baralho=embaralhar(L.p.slice()).sort((a,b)=>(ja.has(b.c)?1:0)-(ja.has(a.c)?1:0));
+      if(baralho.length>1&&baralho[baralho.length-1]===atual) baralho.unshift(baralho.pop());
+    }
+    prox=baralho.pop();
+  }
+  atual=prox; resolvida=false; tentou=false;
+  const [emoji,pt]=C[atual.c];
+  $('emoji').textContent=emoji;
+  const w=$('palavra'); w.textContent=atual.w; w.lang=L.sr;
+  w.className='palavra'+(L.cjk?' cjk':'')+(Array.from(atual.w).length>(L.cjk?4:9)?' longa':'');
+  $('leitura').textContent=atual.r||'';
+  $('significado').textContent=pt;
+  $('resultado').hidden=true; $('acoes').hidden=true; $('b-pular').hidden=false;
+  $('ao-vivo').textContent='';
+  dica();
+  ouvirModelo(.9);
+}
+function ouvirModelo(ritmo){ if(atual){ parar(); dizer(atual.k||atual.w,LINGUAS[lg].sr,ritmo); } }
+
+function dica(txt,cls){
+  const d=$('dica');
+  d.textContent=txt!=null?txt:(SR?'Toque no microfone e fale':'Ouça e repita em voz alta');
+  d.className='dica'+(cls?' '+cls:'');
+}
+
+/* ---------- microfone (SpeechRecognition) ---------- */
+const ERROS={
+  'no-speech':'Não ouvi nada. Toque e fale perto do aparelho.',
+  'aborted':'',
+  'audio-capture':'Não achei o microfone deste aparelho.',
+  'not-allowed':'Preciso de permissão para usar o microfone. Libere no cadeado da barra de endereço.',
+  'service-not-allowed':'O reconhecimento de fala está desligado neste aparelho (no iPhone: ligue Siri e Ditado).',
+  'network':'Sem conexão com o serviço de reconhecimento de fala.',
+  'language-not-supported':'Este navegador não reconhece esta língua.'
+};
+function parar(){ if(rec){ const r=rec; rec=null; r.onresult=r.onerror=r.onend=null; try{ r.abort(); }catch(e){} micLigado(false); } }
+function micLigado(on){ $('mic').classList.toggle('on',on); $('mic').setAttribute('aria-pressed',on); }
+
+function falar(){
+  if(!SR||!atual) return;
+  if(rec){ parar(); dica(); return; }
+  if(temTTS) speechSynthesis.cancel();
+  const r=new SR();
+  r.lang=LINGUAS[lg].sr; r.interimResults=true; r.maxAlternatives=5; r.continuous=false;
+  let fim=false, erro='';
+  r.onresult=e=>{
+    const res=e.results[e.results.length-1];
+    if(!res) return;
+    if(res.isFinal){
+      if(fim) return; fim=true;
+      const alts=Array.from(res,a=>({t:a.transcript||'',c:a.confidence}));
+      rec=null; micLigado(false);
+      try{ r.stop(); }catch(_){}
+      veredito(avaliar(alts,atual));
+    }else $('ao-vivo').textContent=res[0].transcript;
+  };
+  r.onerror=e=>{ erro=e.error||'erro'; };
+  r.onend=()=>{
+    if(fim) return;
+    rec=null; micLigado(false); $('ao-vivo').textContent='';
+    dica(erro in ERROS?ERROS[erro]||null:(erro?'Não deu para ouvir ('+erro+'). Tente de novo.':ERROS['no-speech']));
+  };
+  try{ r.start(); }catch(e){ dica('Não consegui ligar o microfone. Tente de novo.'); return; }
+  rec=r; micLigado(true);
+  $('resultado').hidden=true; $('ao-vivo').textContent='';
+  dica('Ouvindo… fale agora','ouvindo');
+}
+
+function veredito(v){
+  const L=LINGUAS[lg], box=$('resultado');
+  box.textContent=''; $('ao-vivo').textContent=''; dica('');
+  const topo=el('div','topo'); box.append(topo);
+  if(v.ok){
+    box.className='resultado ok';
+    topo.append(el('span','v',v.estrelas===1?'Certo, por pouco':'Certo!'));
+    const st=el('span','estrelas'); st.setAttribute('aria-label',v.estrelas+' de 3 estrelas');
+    st.append(el('b','','★'.repeat(v.estrelas)), document.createTextNode('★'.repeat(3-v.estrelas)));
+    topo.append(st);
+    box.append(el('p','', v.estrelas===3?'Entendi de primeira.'
+      : v.estrelas===2?'Entendi, mas dá para deixar mais claro. Ouça e tente de novo.'
+      : v.primeiro?'Entendi com esforço: primeiro achei que era “'+v.primeiro+'”.'
+      : 'Entendi com esforço. Ouça devagar e repita.'));
+    if(!resolvida){ resolvida=true; sessao.ok++; sessao.seq++; marcarAcerto(lg,atual.c); }
+    bip(true);
+  }else{
+    box.className='resultado '+(v.quase?'quase':'errado');
+    topo.append(el('span','v',v.quase?'Quase!':'Ainda não'));
+    if(!v.ouvido) box.append(el('p','','Não consegui entender. Ouça de novo e repita.'));
+    else{
+      const dl=el('dl','comp'), [da,db]=v.quase?diferencas(v.ouvido,v.alvo):[Array.from(v.ouvido).map(ch=>({ch})),Array.from(v.alvo).map(ch=>({ch}))];
+      const linha=(rot,partes)=>{ const dd=el('dd'); dd.lang=L.sr; partes.forEach(x=>dd.append(x.dif?el('mark','',x.ch):document.createTextNode(x.ch))); dl.append(el('dt','',rot),dd); };
+      linha('Eu ouvi',da); linha('Era',db);
+      box.append(dl, el('p','',v.quase?'As partes sublinhadas saíram diferentes. Ouça devagar e repita.':'Ouça de novo e repita.'));
+    }
+    tentou=true;
+    if(!resolvida) sessao.seq=0;
+    bip(false);
+  }
+  box.hidden=false; $('acoes').hidden=false; $('b-pular').hidden=true;
+  // acertou: o botao forte e a proxima palavra; ainda nao: o botao forte e tentar de novo
+  $('b-proxima').textContent=resolvida?'Próxima palavra →':'Pular';
+  $('b-proxima').classList.toggle('sec',!resolvida); $('b-denovo').classList.toggle('sec',resolvida);
+  $('acoes').classList.toggle('tentar',!resolvida);
+  placar();
+}
+
+/* ---------- som de acerto/erro ---------- */
+let ac=null;
+function bip(ok){
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    if(ac.state==='suspended') ac.resume();
+    (ok?[660,880]:[196]).forEach((f,i)=>{
+      const t=ac.currentTime+i*.13, o=ac.createOscillator(), g=ac.createGain();
+      o.type='sine'; o.frequency.value=f;
+      g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(.12,t+.02); g.gain.exponentialRampToValueAtTime(.0001,t+.28);
+      o.connect(g).connect(ac.destination); o.start(t); o.stop(t+.3);
+    });
+  }catch(e){}
+}
+
+/* ---------- ligacoes ---------- */
+$('b-ouvir').onclick=()=>ouvirModelo(.9);
+$('b-devagar').onclick=()=>ouvirModelo(.55);
+$('mic').onclick=falar;
+$('b-denovo').onclick=falar;
+$('b-proxima').onclick=proxima;
+$('b-pular').onclick=proxima;
+$('voltar').onclick=sair;
+document.addEventListener('keydown',e=>{
+  if(!lg||e.metaKey||e.ctrlKey||e.altKey||e.repeat) return;
+  const noBotao=e.target instanceof HTMLButtonElement;
+  if(e.code==='Space'&&!noBotao){ e.preventDefault(); falar(); }
+  else if(e.key==='Enter'&&!noBotao) proxima();
+  else if(e.key==='o'||e.key==='O') ouvirModelo(.9);
+});
+if(temTTS){ carregarVozes(); if(speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged',carregarVozes); }
+if(!SR){ $('sem-sr').hidden=false; $('mic').disabled=true; }
+desenharLinguas();
+</script>
+</body>
+</html>
